@@ -58,7 +58,7 @@ const gallery=document.getElementById('gallery');
 async function startCam(){
   stopCam();
   try{
-    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:1280},height:{ideal:1920}},audio:false});
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:3840},height:{ideal:2160}},audio:false});
     video.srcObject=stream;
   }catch(e){alert('Caméra live impossible ('+e.message+'). Utilisez le bouton fichier ci-dessus.');}
 }
@@ -118,7 +118,7 @@ function saveCanvas(){
     card.appendChild(im); card.appendChild(lb); card.appendChild(dl);
     gallery.prepend(card);
     numEl.value=parseInt(numEl.value||'1',10)+1;
-  },'image/jpeg',0.92);
+  },'image/jpeg',0.98);
 }
 startCam();
 </script>
