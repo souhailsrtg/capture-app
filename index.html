@@ -49,22 +49,72 @@ video,img#preview{width:100%;height:100%;object-fit:cover;position:absolute;inse
 <canvas id="canvas" width="280" height="380" style="display:none"></canvas>
 <script>
 let stream=null, facing='environment';
+const OUT_W=280, OUT_H=380;
+const SHARPEN=0.45;      // netteté finale (0 = aucune, 0.3–0.6 = recommandé)
+const JPEG_QUALITY=1.0;  // qualité JPEG maximale
 const video=document.getElementById('video');
 const canvas=document.getElementById('canvas');
-const ctx=canvas.getContext('2d');
+const ctx=canvas.getContext('2d',{alpha:false,willReadFrequently:true});
 const numEl=document.getElementById('num');
 const gallery=document.getElementById('gallery');
 
 async function startCam(){
   stopCam();
   try{
-    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:3840},height:{ideal:2160}},audio:false});
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing,width:{ideal:4096},height:{ideal:2160},frameRate:{ideal:30}},audio:false});
     video.srcObject=stream;
+    // Mise au point / exposition continues si la caméra les supporte (image plus nette)
+    try{
+      const track=stream.getVideoTracks()[0];
+      const caps=track.getCapabilities?track.getCapabilities():{};
+      const adv={};
+      if(caps.focusMode&&caps.focusMode.includes('continuous'))adv.focusMode='continuous';
+      if(caps.exposureMode&&caps.exposureMode.includes('continuous'))adv.exposureMode='continuous';
+      if(caps.whiteBalanceMode&&caps.whiteBalanceMode.includes('continuous'))adv.whiteBalanceMode='continuous';
+      if(Object.keys(adv).length)await track.applyConstraints({advanced:[adv]});
+    }catch(_){}
   }catch(e){alert('Caméra live impossible ('+e.message+'). Utilisez le bouton fichier ci-dessus.');}
 }
 function stopCam(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}}
 document.getElementById('btnStart').onclick=startCam;
 document.getElementById('btnSwitch').onclick=()=>{facing=(facing==='environment'?'user':'environment');startCam();};
+
+// Réduction haute qualité : réductions successives par 2 (évite l'aliasing / le crénelage)
+// puis dessin final dans le canvas 280x380
+function drawHQ(src,sx,sy,sw,sh){
+  let cur=src, x=sx, y=sy, w=sw, h=sh;
+  while(w/2>=OUT_W && h/2>=OUT_H){
+    const nw=Math.max(OUT_W,Math.round(w/2)), nh=Math.max(OUT_H,Math.round(h/2));
+    const c=document.createElement('canvas'); c.width=nw; c.height=nh;
+    const g=c.getContext('2d',{alpha:false});
+    g.imageSmoothingEnabled=true; g.imageSmoothingQuality='high';
+    g.drawImage(cur,x,y,w,h,0,0,nw,nh);
+    cur=c; x=0; y=0; w=nw; h=nh;
+  }
+  ctx.imageSmoothingEnabled=true; ctx.imageSmoothingQuality='high';
+  ctx.clearRect(0,0,OUT_W,OUT_H);
+  ctx.drawImage(cur,x,y,w,h,0,0,OUT_W,OUT_H);
+}
+
+// Netteté finale (accentuation légère, appliquée une seule fois sur 280x380)
+function sharpen(amount){
+  if(!amount)return;
+  const w=OUT_W, h=OUT_H;
+  const img=ctx.getImageData(0,0,w,h);
+  const s=img.data, o=new Uint8ClampedArray(s);
+  const k=1+4*amount, row=w*4;
+  for(let y=1;y<h-1;y++){
+    for(let x=1;x<w-1;x++){
+      const i=(y*w+x)*4;
+      for(let c=0;c<3;c++){
+        const j=i+c;
+        o[j]=s[j]*k-amount*(s[j-4]+s[j+4]+s[j-row]+s[j+row]);
+      }
+    }
+  }
+  img.data.set(o);
+  ctx.putImageData(img,0,0);
+}
 
 // Capture depuis video live -> crop EXACT zone du cadre -> 280x380
 document.getElementById('btnCapture').onclick=()=>{
@@ -81,8 +131,8 @@ document.getElementById('btnCapture').onclick=()=>{
   // clamp
   sx=Math.max(0,Math.min(vw-sw,sx));
   sy=Math.max(0,Math.min(vh-sh,sy));
-  ctx.clearRect(0,0,280,380);
-  ctx.drawImage(video,sx,sy,sw,sh,0,0,280,380);
+  drawHQ(video,sx,sy,sw,sh);
+  sharpen(SHARPEN);
   saveCanvas();
 };
 
@@ -91,12 +141,13 @@ document.getElementById('fileFallback').onchange=(e)=>{
   const f=e.target.files[0]; if(!f)return;
   const img=new Image();
   img.onload=()=>{
-    const targetRatio=280/380;
-    let sw=img.width, sh=img.height;
+    const iw=img.naturalWidth||img.width, ih=img.naturalHeight||img.height;
+    const targetRatio=OUT_W/OUT_H;
+    let sw=iw, sh=ih;
     if(sw/sh>targetRatio){sw=sh*targetRatio;}else{sh=sw/targetRatio;}
-    const sx=(img.width-sw)/2, sy=(img.height-sh)/2;
-    ctx.clearRect(0,0,280,380);
-    ctx.drawImage(img,sx,sy,sw,sh,0,0,280,380);
+    const sx=(iw-sw)/2, sy=(ih-sh)/2;
+    drawHQ(img,sx,sy,sw,sh);
+    sharpen(SHARPEN);
     saveCanvas();
     URL.revokeObjectURL(img.src);
   };
@@ -118,7 +169,7 @@ function saveCanvas(){
     card.appendChild(im); card.appendChild(lb); card.appendChild(dl);
     gallery.prepend(card);
     numEl.value=parseInt(numEl.value||'1',10)+1;
-  },'image/jpeg',0.98);
+  },'image/jpeg',JPEG_QUALITY);
 }
 startCam();
 </script>
